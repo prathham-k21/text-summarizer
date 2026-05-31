@@ -1,0 +1,318 @@
+<div class="app-shell">
+  <header class="header">
+    <div class="header-inner">
+      <div class="logo">
+        <span class="logo-icon">⌖</span>
+        <span class="logo-text">Summar<em>AI</em>ze</span>
+      </div>
+      <p class="header-tagline">TextRank · TF-IDF · NER · Readability · Flesch-Kincaid</p>
+    </div>
+  </header>
+
+  <main class="main">
+    <div class="workspace">
+
+      <!-- Input Panel -->
+      <section class="panel input-panel">
+        <div class="panel-header">
+          <span class="panel-label">Input Text</span>
+          <div class="panel-actions">
+            <button class="btn-ghost" (click)="loadSample()">Load sample</button>
+            <button class="btn-ghost danger" (click)="clearAll()" [disabled]="!inputText">Clear</button>
+          </div>
+        </div>
+
+        <textarea class="text-input" [(ngModel)]="inputText"
+          placeholder="Paste your article, report, or any long text here (minimum 100 characters)..."
+          spellcheck="false"></textarea>
+
+        <div class="input-footer">
+          <span class="counter" [class.warn]="charCount() > 40000">
+            {{ wordCount() | number }} words · {{ charCount() | number }} chars
+          </span>
+          <span class="min-hint" *ngIf="inputText.length > 0 && inputText.length < 100">
+            Need {{ 100 - inputText.length }} more characters
+          </span>
+        </div>
+
+        <div class="controls">
+          <!-- Sentence slider -->
+          <div class="control-group">
+            <label class="control-label">
+              Sentences in summary
+              <span class="control-value">{{ numSentences }}</span>
+            </label>
+            <input type="range" class="slider" [(ngModel)]="numSentences"
+              [min]="1" [max]="maxSentences()" [step]="1" />
+            <div class="slider-range">
+              <span>1</span>
+              <span>{{ maxSentences() }}{{ result() ? ' sentences' : ' (max)' }}</span>
+            </div>
+          </div>
+
+          <!-- Algorithm selector -->
+          <div class="control-group">
+            <label class="control-label">Algorithm</label>
+            <div class="method-toggle">
+              <button class="method-btn" [class.active]="method === 'textrank'" (click)="method = 'textrank'">TextRank</button>
+              <button class="method-btn" [class.active]="method === 'tfidf'" (click)="method = 'tfidf'">TF-IDF</button>
+              <button class="method-btn" [class.active]="method === 'frequency'" (click)="method = 'frequency'">Frequency</button>
+            </div>
+            <p class="method-desc">
+              <ng-container *ngIf="method === 'textrank'">Graph-based ranking using sentence similarity. Most accurate for long articles.</ng-container>
+              <ng-container *ngIf="method === 'tfidf'">Weights rare but important words higher. Best for technical content.</ng-container>
+              <ng-container *ngIf="method === 'frequency'">Scores by most-used words. Best for news articles.</ng-container>
+            </p>
+          </div>
+
+          <button class="btn-primary" (click)="onSubmit()" [disabled]="isLoading() || inputText.length < 100">
+            <span *ngIf="!isLoading()">Summarize →</span>
+            <span *ngIf="isLoading()" class="loading-text"><span class="spinner"></span> Analyzing…</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Output Panel -->
+      <section class="panel output-panel">
+
+        <div class="error-card" *ngIf="error()" @fadeIn>
+          <span class="error-icon">⚠</span><p>{{ error() }}</p>
+        </div>
+
+        <div class="empty-state" *ngIf="!result() && !isLoading() && !error()">
+          <div class="empty-icon">◈</div>
+          <p>Your summary will appear here</p>
+          <span>Paste text on the left and click Summarize</span>
+        </div>
+
+        <div class="skeleton-wrap" *ngIf="isLoading()">
+          <div class="skeleton" style="width:60%;height:14px"></div>
+          <div class="skeleton" style="width:100%;height:14px"></div>
+          <div class="skeleton" style="width:85%;height:14px"></div>
+          <div class="skeleton" style="width:100%;height:14px"></div>
+          <div class="skeleton" style="width:70%;height:14px"></div>
+        </div>
+
+        <ng-container *ngIf="result() as res">
+
+          <!-- Top badges -->
+          <div class="compression-row" @fadeIn>
+            <span class="compression-badge"
+              [style.background]="getCompressionColor(res.stats.compressionRatio) + '18'"
+              [style.color]="getCompressionColor(res.stats.compressionRatio)"
+              [style.border-color]="getCompressionColor(res.stats.compressionRatio) + '40'">
+              {{ res.stats.compressionRatio }}% compressed
+            </span>
+            <span class="stat-chip">{{ res.stats.originalWords }} → {{ res.stats.summaryWords }} words</span>
+            <span class="stat-chip">~{{ res.stats.readingTimeSummary }} min read</span>
+            <span class="stat-chip method-chip">{{ res.method | uppercase }}</span>
+          </div>
+
+          <!-- Tabs -->
+          <div class="tabs">
+            <button class="tab" [class.active]="activeTab() === 'summary'" (click)="setTab('summary')">Summary</button>
+            <button class="tab" [class.active]="activeTab() === 'keywords'" (click)="setTab('keywords')">Keywords</button>
+            <button class="tab" [class.active]="activeTab() === 'entities'" (click)="setTab('entities')">Entities</button>
+            <button class="tab" [class.active]="activeTab() === 'readability'" (click)="setTab('readability')">Readability</button>
+            <button class="tab" [class.active]="activeTab() === 'stats'" (click)="setTab('stats')">Stats</button>
+          </div>
+
+          <!-- ── Summary Tab ── -->
+          <div *ngIf="activeTab() === 'summary'" @fadeIn>
+            <div class="summary-sentences" [@listStagger]="res.summarySentences.length">
+              <div class="sentence-card" *ngFor="let sentence of res.summarySentences; let i = index">
+                <span class="sentence-num">{{ i + 1 }}</span>
+                <p>{{ sentence }}</p>
+              </div>
+            </div>
+            <button class="btn-copy" (click)="copyToClipboard()">
+              <span *ngIf="!copied()">⎘ Copy summary</span>
+              <span *ngIf="copied()">✓ Copied!</span>
+            </button>
+          </div>
+
+          <!-- ── Keywords Tab ── -->
+          <div *ngIf="activeTab() === 'keywords'" @fadeIn class="keywords-wrap">
+            <div class="keyword-row" *ngFor="let kw of res.keywords; let i = index">
+              <span class="kw-rank">{{ i + 1 }}</span>
+              <span class="kw-word">{{ kw.word }}</span>
+              <div class="kw-bar-wrap">
+                <div class="kw-bar" [style.width.%]="(kw.score / res.keywords[0].score) * 100"></div>
+              </div>
+              <span class="kw-score">{{ kw.score }}</span>
+            </div>
+          </div>
+
+          <!-- ── Entities Tab ── -->
+          <div *ngIf="activeTab() === 'entities'" @fadeIn class="entities-wrap">
+            <div class="entity-empty" *ngIf="!hasEntities(res)">
+              <span>No named entities detected in this text.</span>
+            </div>
+            <ng-container *ngIf="hasEntities(res)">
+              <div class="entity-group" *ngIf="res.entities.people.length > 0">
+                <div class="entity-header">
+                  <span class="entity-icon">👤</span>
+                  <span class="entity-label">People</span>
+                  <span class="entity-count">{{ res.entities.people.length }}</span>
+                </div>
+                <div class="entity-tags">
+                  <span class="entity-tag people" *ngFor="let e of res.entities.people">{{ e }}</span>
+                </div>
+              </div>
+              <div class="entity-group" *ngIf="res.entities.places.length > 0">
+                <div class="entity-header">
+                  <span class="entity-icon">📍</span>
+                  <span class="entity-label">Places</span>
+                  <span class="entity-count">{{ res.entities.places.length }}</span>
+                </div>
+                <div class="entity-tags">
+                  <span class="entity-tag places" *ngFor="let e of res.entities.places">{{ e }}</span>
+                </div>
+              </div>
+              <div class="entity-group" *ngIf="res.entities.organizations.length > 0">
+                <div class="entity-header">
+                  <span class="entity-icon">🏢</span>
+                  <span class="entity-label">Organizations</span>
+                  <span class="entity-count">{{ res.entities.organizations.length }}</span>
+                </div>
+                <div class="entity-tags">
+                  <span class="entity-tag orgs" *ngFor="let e of res.entities.organizations">{{ e }}</span>
+                </div>
+              </div>
+              <div class="entity-group" *ngIf="res.entities.numbers.length > 0">
+                <div class="entity-header">
+                  <span class="entity-icon">🔢</span>
+                  <span class="entity-label">Numbers &amp; Values</span>
+                  <span class="entity-count">{{ res.entities.numbers.length }}</span>
+                </div>
+                <div class="entity-tags">
+                  <span class="entity-tag numbers" *ngFor="let e of res.entities.numbers">{{ e }}</span>
+                </div>
+              </div>
+            </ng-container>
+          </div>
+
+          <!-- ── Readability Tab ── -->
+          <div *ngIf="activeTab() === 'readability'" @fadeIn class="readability-wrap">
+            <ng-container *ngIf="res.readability.original as orig">
+              <div class="readability-section">
+                <p class="read-section-title">Original Text</p>
+                <div class="ease-meter">
+                  <div class="ease-bar-bg">
+                    <div class="ease-bar-fill"
+                      [style.width.%]="orig.readingEase"
+                      [style.background]="getEaseColor(orig.readingEase)">
+                    </div>
+                  </div>
+                  <div class="ease-meta">
+                    <span class="ease-score" [style.color]="getEaseColor(orig.readingEase)">
+                      {{ orig.readingEase }} / 100
+                    </span>
+                    <span class="ease-label-badge" [style.color]="getEaseColor(orig.readingEase)">
+                      {{ orig.easeLabel }}
+                    </span>
+                  </div>
+                </div>
+                <div class="read-stats">
+                  <div class="read-stat">
+                    <span class="read-stat-label">Grade Level</span>
+                    <span class="read-stat-val">Grade {{ orig.gradeLevel }}</span>
+                  </div>
+                  <div class="read-stat">
+                    <span class="read-stat-label">Avg words/sentence</span>
+                    <span class="read-stat-val">{{ orig.avgWordsPerSentence }}</span>
+                  </div>
+                  <div class="read-stat">
+                    <span class="read-stat-label">Avg syllables/word</span>
+                    <span class="read-stat-val">{{ orig.avgSyllablesPerWord }}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="read-divider">vs</div>
+
+              <ng-container *ngIf="res.readability.summary as summ">
+                <div class="readability-section">
+                  <p class="read-section-title">Summary</p>
+                  <div class="ease-meter">
+                    <div class="ease-bar-bg">
+                      <div class="ease-bar-fill"
+                        [style.width.%]="summ.readingEase"
+                        [style.background]="getEaseColor(summ.readingEase)">
+                      </div>
+                    </div>
+                    <div class="ease-meta">
+                      <span class="ease-score" [style.color]="getEaseColor(summ.readingEase)">
+                        {{ summ.readingEase }} / 100
+                      </span>
+                      <span class="ease-label-badge" [style.color]="getEaseColor(summ.readingEase)">
+                        {{ summ.easeLabel }}
+                      </span>
+                    </div>
+                  </div>
+                  <div class="read-stats">
+                    <div class="read-stat">
+                      <span class="read-stat-label">Grade Level</span>
+                      <span class="read-stat-val">Grade {{ summ.gradeLevel }}</span>
+                    </div>
+                    <div class="read-stat">
+                      <span class="read-stat-label">Avg words/sentence</span>
+                      <span class="read-stat-val">{{ summ.avgWordsPerSentence }}</span>
+                    </div>
+                    <div class="read-stat">
+                      <span class="read-stat-label">Avg syllables/word</span>
+                      <span class="read-stat-val">{{ summ.avgSyllablesPerWord }}</span>
+                    </div>
+                  </div>
+                </div>
+              </ng-container>
+            </ng-container>
+          </div>
+
+          <!-- ── Stats Tab ── -->
+          <div *ngIf="activeTab() === 'stats'" @fadeIn class="stats-grid">
+            <div class="stat-card">
+              <span class="stat-label">Original words</span>
+              <span class="stat-val">{{ res.stats.originalWords | number }}</span>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">Summary words</span>
+              <span class="stat-val">{{ res.stats.summaryWords | number }}</span>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">Original sentences</span>
+              <span class="stat-val">{{ res.stats.originalSentences }}</span>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">Summary sentences</span>
+              <span class="stat-val">{{ res.stats.summarySentences }}</span>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">Reading time (original)</span>
+              <span class="stat-val">{{ res.stats.readingTimeOriginal }} min</span>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">Reading time (summary)</span>
+              <span class="stat-val">{{ res.stats.readingTimeSummary }} min</span>
+            </div>
+            <div class="stat-card highlight">
+              <span class="stat-label">Compression ratio</span>
+              <span class="stat-val" [style.color]="getCompressionColor(res.stats.compressionRatio)">
+                {{ res.stats.compressionRatio }}%
+              </span>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">Method used</span>
+              <span class="stat-val method-tag">{{ res.method | uppercase }}</span>
+            </div>
+          </div>
+
+        </ng-container>
+      </section>
+    </div>
+  </main>
+
+  <footer class="footer">
+    Built with Node.js · natural · compromise · Express · Angular 17
+  </footer>
+</div>
